@@ -20,6 +20,26 @@ export const PANEL_PLACEMENT = Object.freeze({
 // Default units are Russian; the UI layer passes localized ones.
 export const DEFAULT_DURATION_UNITS = Object.freeze({hours: 'ч', minutes: 'м'});
 
+// Порог роста заряда, при котором сессия считается прерванной зарядкой.
+// Charge growth above this threshold means the battery was charged.
+export const CHARGE_CHANGE_THRESHOLD_PERCENT = 3;
+
+// Сравнение заряда с якорем — единственное условие окончания сессии,
+// пока ноутбук стоит на сети. Чистая функция, чтобы её можно было тестировать.
+// Pure comparison used to decide whether the battery was charged meanwhile.
+export function chargeJumpExceeded(anchorPercent, currentCharge,
+    threshold = CHARGE_CHANGE_THRESHOLD_PERCENT) {
+    if (!Number.isFinite(anchorPercent) ||
+        anchorPercent < 0 || anchorPercent > 100)
+        return false;
+
+    if (!Number.isFinite(currentCharge) ||
+        currentCharge < 0 || currentCharge > 100)
+        return false;
+
+    return currentCharge - anchorPercent > threshold;
+}
+
 const MICROSECONDS_PER_SECOND = 1_000_000;
 
 export function decodeRecord(contents) {

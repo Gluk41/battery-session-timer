@@ -1,5 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import {chargeJumpExceeded} from './core.js';
 
 const UPOWER_NAME = 'org.freedesktop.UPower';
 const UPOWER_PATH = '/org/freedesktop/UPower';
@@ -12,7 +13,6 @@ export const UPOWER_STATE_CHARGING = 1;
 export const UPOWER_STATE_FULLY_CHARGED = 4;
 
 const BATTERY_DEVICE_TYPE = 2;
-const CHARGE_CHANGE_THRESHOLD_PERCENT = 3;
 
 // Опрос — только страховка на случай, если UPower не прислал сигнал.
 // Основной путь — g-properties-changed. Polling is a safety net only.
@@ -64,7 +64,7 @@ export class PowerManager {
         this._upowerProxy = null;
         this._deviceProxy = null;
         this._logindProxy = null;
-        this._resumedChargePercent = null;
+        this._anchorPercent = null;
         this._reconnectTimer = 0;
         this._pollTimer = 0;
         this._syncInProgress = false;
@@ -98,7 +98,7 @@ export class PowerManager {
     }
 
     setResumedCharge(charge) {
-        this._resumedChargePercent = charge;
+        this._anchorPercent = Number.isFinite(charge) ? charge : null;
     }
 
     getCurrentCharge() {
@@ -204,38 +204,35 @@ export class PowerManager {
             const hasBattery = Boolean(this._deviceProxy.IsPresent) &&
                 Number(this._deviceProxy.Type) === BATTERY_DEVICE_TYPE;
             const currentCharge = Number(this._deviceProxy.Percentage);
+            const chargeValid = Number.isFinite(currentCharge) &&
+                currentCharge >= 0 && currentCharge <= 100;
 
             const oldState = this._tracker.snapshot();
 
-            // Якорь имеет смысл только пока сессия активна;
-            // иначе он может «выстрелить» в будущей сессии.
-            // The anchor is only meaningful while a session is running.
-            if (this._resumedChargePercent !== null && !oldState.sessionActive)
-                this._resumedChargePercent = null;
+            // Якорь — заряд на батарее в последний момент разряда. Он
+            // обновляется на каждом опросе: если привязывать его только к старту,
+            // то при запуске на 100 % рост заряда после зарядки не виден
+            // никогда и сессия не заканчивается.
+            // The anchor is the last charge seen while discharging and is
+            // refreshed on every sync. Arming it only at startup made charge
+            // growth invisible after a start at 100 %.
+            if (chargeValid && hasBattery && onBattery)
+                this._anchorPercent = currentCharge;
+
+            // Аккумулятор заряжали — сессия прервана, даже если ноутбук на сети.
+            // A charge growth means the battery was charged: the session is over.
+            if (chargeValid && hasBattery && oldState.sessionActive &&
+                chargeJumpExceeded(this._anchorPercent, currentCharge)) {
+                this._anchorPercent = currentCharge;
+                this._onChargeChange();
+                return;
+            }
 
             this._tracker.setPowerState({
                 available: true,
                 hasBattery,
                 onBattery
             }, GLib.get_monotonic_time());
-
-            // Заряд вырос больше чем на порог — значит аккумулятор заряжали,
-            // то есть сессию прервали. Проверка не зависит от текущего
-            // источника питания: после зарядки ноутбук может быть на сети.
-            // A charge growth above the threshold means the battery was charged,
-            // so the session is over. Works both on AC and on battery.
-            if (this._resumedChargePercent !== null &&
-                !isNaN(currentCharge) && currentCharge >= 0 && currentCharge <= 100) {
-                const diff = currentCharge - this._resumedChargePercent;
-                if (diff > CHARGE_CHANGE_THRESHOLD_PERCENT) {
-                    this._resumedChargePercent = null;
-                    // Завершение сессии, сохранение и обновление UI —
-                    // ответственность расширения, не этого слоя.
-                    // Session finish, saving and UI refresh belong to the extension.
-                    this._onChargeChange();
-                    return;
-                }
-            }
 
             const newState = this._tracker.snapshot();
             // elapsedSeconds меняется каждую секунду — запись файла по нему

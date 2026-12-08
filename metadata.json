@@ -3,6 +3,6 @@
   "description": "Battery session timer with record saving for GNOME Shell",
   "uuid": "battery-session-timer@gluk41.github.io",
   "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
-  "version": 1,
+  "version": 2,
   "url": "https://github.com/Gluk41/battery-session-timer"
 }
